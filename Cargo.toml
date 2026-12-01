@@ -28,7 +28,6 @@ good_lp = { version = "1.14.2", default-features = false, features = ["minilp"] 
 md5 = "0.8.0"
 my_lib = { git = "https://github.com/DrFlowerkick/mylib", branch = "main" }
 #my_lib = { path = "../mylib" }
-nalgebra = "0.34.1"
 num = "0.4.1"
 num-bigint = "0.4.6"
 num-traits = "0.2.19"

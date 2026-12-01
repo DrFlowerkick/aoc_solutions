@@ -145,8 +145,7 @@ impl ChallengeInput {
                 let point_a = point_a
                     .apply_rotation_combination(scanner_rotation)
                     .add(scanner_position);
-                for index_2_b in 0..self.beacons[index_2].len() {
-                    let point_b = self.beacons[index_2][index_2_b];
+                for point_b in self.beacons[index_2].iter() {
                     let point_b = point_b.apply_rotation_combination(rotation_combination);
                     let translation = point_a.subtract(point_b);
                     *translation_count.entry(translation).or_default() += 1;
