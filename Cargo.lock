@@ -182,6 +182,7 @@ name = "aoc-2026"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "my_lib",
 ]
 
 [[package]]

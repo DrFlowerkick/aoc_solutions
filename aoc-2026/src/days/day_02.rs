@@ -113,7 +113,7 @@ mod tests {
             .zip(input.lines().map(ChallengeInput::from))
         {
             let result_part2 = example.solution_part_2();
-            println!("result day_02 part 1: {result_part2}");
+            println!("result day_02 part 2: {result_part2}");
             assert_eq!(result_part2, solution);
         }
 

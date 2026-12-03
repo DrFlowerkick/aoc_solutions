@@ -11,3 +11,4 @@ all = ["short-run-time", "long-run-time"]
 
 [dependencies]
 anyhow.workspace = true
+my_lib.workspace = true
