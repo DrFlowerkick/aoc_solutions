@@ -1,7 +1,7 @@
 //!day_15.rs
 
 use anyhow::Result;
-use my_lib::my_algo_collection::modinv;
+use my_lib::my_algo_collection::mod_tools::modinv;
 
 #[derive(Clone, Copy)]
 struct Disc {

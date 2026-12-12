@@ -1,7 +1,7 @@
 //!day_12.rs
 
 use anyhow::Result;
-use my_lib::my_algo_collection::gcd;
+use my_lib::my_algo_collection::utilities::gcd;
 use std::cmp::Ordering;
 use std::collections::HashSet;
 

@@ -1,7 +1,7 @@
 //!day_13.rs
 
 use anyhow::Result;
-use my_lib::my_algo_collection::{egcd, gcd};
+use my_lib::my_algo_collection::{mod_tools::egcd, utilities::gcd};
 
 struct ChallengeInput {
     my_timestamp: i64,

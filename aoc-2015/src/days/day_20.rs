@@ -1,7 +1,7 @@
 //!day_20.rs
 
 use anyhow::Result;
-use my_lib::my_algo_collection::collect_all_divisors;
+use my_lib::my_algo_collection::utilities::collect_all_divisors;
 
 struct ChallengeInput {
     min_presents: u64,

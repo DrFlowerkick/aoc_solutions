@@ -1,7 +1,7 @@
 // crawler to visit all rooms and collect all items
 
 use chrono::Local;
-use my_lib::my_algo_collection::collect_all_n_from_m_elements;
+use my_lib::my_algo_collection::utilities::collect_all_n_from_m_elements;
 use petgraph::{
     Direction,
     algo::all_simple_paths,

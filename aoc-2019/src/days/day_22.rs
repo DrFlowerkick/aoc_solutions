@@ -1,7 +1,7 @@
 //!day_22.rs
 
 use anyhow::Result;
-use my_lib::my_algo_collection::egcd_i128;
+use my_lib::my_algo_collection::mod_tools::egcd_i128;
 use num_bigint::BigUint;
 use num_traits::{FromPrimitive, ToPrimitive};
 use std::cell::RefCell;

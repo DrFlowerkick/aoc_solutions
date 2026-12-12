@@ -2,7 +2,7 @@
 
 use super::day_05::IntCodeComputer;
 use anyhow::Result;
-use my_lib::my_algo_collection::RangeCombinations;
+use my_lib::my_algo_collection::utilities::RangeCombinations;
 
 struct ChallengeInput {
     int_code_computer: IntCodeComputer,
