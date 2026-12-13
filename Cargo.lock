@@ -903,8 +903,8 @@ dependencies = [
 
 [[package]]
 name = "my_lib"
-version = "0.30.2"
-source = "git+https://github.com/DrFlowerkick/mylib?branch=main#77bb8b99acc8c0816d4143374c9c7b7b7596d182"
+version = "0.31.3"
+source = "git+https://github.com/DrFlowerkick/mylib?branch=main#b31ff17c4a4cce853a7bc840c1cc56a4baed1094"
 dependencies = [
  "anyhow",
  "chrono",
