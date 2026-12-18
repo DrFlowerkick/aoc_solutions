@@ -1,20 +1,20 @@
 //!day_05.rs
 
 use anyhow::Result;
-use std::{collections::HashSet, fmt::Write};
+use std::collections::HashSet;
 
-#[derive(Clone)]
-enum Button<'a> {
-    Append(u64),
-    Multiply(u64),
-    Divide(u64),
-    Replace(&'a str, &'a str),
+#[derive(Clone, Copy)]
+enum Button {
+    Append(usize),
+    Multiply(usize),
+    Divide(usize),
+    Replace(usize, usize),
     Octal,
     Backspace,
 }
 
-impl<'a> From<&'a str> for Button<'a> {
-    fn from(value: &'a str) -> Self {
+impl From<&str> for Button {
+    fn from(value: &str) -> Self {
         let button = value.strip_prefix('[').unwrap();
         let button = button.strip_suffix(']').unwrap();
         match button {
@@ -24,15 +24,15 @@ impl<'a> From<&'a str> for Button<'a> {
             b if b.starts_with('/') => Button::Divide(b[1..].parse().unwrap()),
             b if b.contains("->") => {
                 let (o, n) = b.split_once("->").unwrap();
-                Button::Replace(o, n)
+                Button::Replace(o.parse().unwrap(), n.parse().unwrap())
             }
             b => Button::Append(b.parse().unwrap()),
         }
     }
 }
 
-impl<'a> Button<'a> {
-    fn apply(&self, value: u64, with_max_four_digits: bool) -> u64 {
+impl Button {
+    fn apply(&self, mut value: usize, with_max_four_digits: bool) -> usize {
         let new_value = match self {
             Button::Append(app) => {
                 if value == 0 {
@@ -43,15 +43,29 @@ impl<'a> Button<'a> {
             }
             Button::Multiply(fac) => value * *fac,
             Button::Divide(div) => value / *div,
-            Button::Replace(o, n) => {
-                let mut value_str = String::new();
-                write!(&mut value_str, "{}", value).unwrap();
-                value_str.replace(o, n).parse().unwrap()
+            Button::Replace(from, to) => {
+                let mut result = 0;
+                let mut place = 1;
+                loop {
+                    let d = value % 10;
+                    result += (if d == *from { *to } else { d }) * place;
+                    place *= 10;
+                    value /= 10;
+                    if value == 0 {
+                        break;
+                    }
+                }
+                result
             }
             Button::Octal => {
-                let mut value_str = String::new();
-                write!(&mut value_str, "{:o}", value).unwrap();
-                value_str.parse().unwrap()
+                let mut result = 0;
+                let mut place = 1;
+                while value > 0 {
+                    result += (value % 8) * place;
+                    place *= 10;
+                    value /= 8;
+                }
+                result
             }
             Button::Backspace => value / 10,
         };
@@ -63,65 +77,63 @@ impl<'a> Button<'a> {
     }
 }
 
-struct ChallengeInput<'a> {
-    buttons: Vec<Button<'a>>,
+struct ChallengeInput {
+    buttons: Vec<Button>,
 }
 
-impl<'a> From<&'a str> for ChallengeInput<'a> {
-    fn from(value: &'a str) -> Self {
+impl From<&str> for ChallengeInput {
+    fn from(value: &str) -> Self {
         ChallengeInput {
             buttons: value.split_whitespace().map(Button::from).collect(),
         }
     }
 }
 
-impl<'a> ChallengeInput<'a> {
-    fn solution_part_1(&'a self) -> u64 {
-        let mut values: HashSet<u64> = HashSet::new();
-        let mut combination: Vec<&'a Button> = Vec::new();
+impl ChallengeInput {
+    fn solution_part_1(&self) -> usize {
+        let mut values: HashSet<usize> = HashSet::new();
+        let mut combination: Vec<Button> = Vec::new();
         self.try_all_combinations_of_three(&mut combination, &mut values);
         values.iter().sum()
     }
     fn try_all_combinations_of_three(
-        &'a self,
-        combination: &mut Vec<&Button<'a>>,
-        values: &mut HashSet<u64>,
+        &self,
+        combination: &mut Vec<Button>,
+        values: &mut HashSet<usize>,
     ) {
         if combination.len() == 3 {
             return;
         }
         for button in self.buttons.iter() {
-            combination.push(button);
+            combination.push(*button);
             let value = ChallengeInput::calc_value_of_combination(combination, false);
             values.insert(value);
             self.try_all_combinations_of_three(combination, values);
             combination.pop();
         }
     }
-    fn solution_part_2(&'a self) -> u64 {
-        let mut values: HashSet<u64> = HashSet::new();
-        let mut combination: Vec<&'a Button> = Vec::new();
+    fn solution_part_2(&self) -> usize {
+        let mut values = vec![false; 10_000];
+        let mut combination: Vec<Button> = Vec::new();
         self.try_all_combinations(&mut combination, &mut values);
-        values.iter().sum()
+        values
+            .iter()
+            .enumerate()
+            .filter_map(|(i, seen)| seen.then_some(i))
+            .sum()
     }
-    fn try_all_combinations(
-        &'a self,
-        combination: &mut Vec<&Button<'a>>,
-        values: &mut HashSet<u64>,
-    ) {
+    fn try_all_combinations(&self, combination: &mut Vec<Button>, values: &mut Vec<bool>) {
         let value = ChallengeInput::calc_value_of_combination(combination, true);
-        if values.insert(value) {
+        if !values[value] {
+            values[value] = true;
             for button in self.buttons.iter() {
-                combination.push(button);
+                combination.push(*button);
                 self.try_all_combinations(combination, values);
                 combination.pop();
             }
         }
     }
-    fn calc_value_of_combination(
-        combination: &mut Vec<&Button<'a>>,
-        with_max_four_digits: bool,
-    ) -> u64 {
+    fn calc_value_of_combination(combination: &[Button], with_max_four_digits: bool) -> usize {
         let mut value = 0;
         for b in combination.iter() {
             value = b.apply(value, with_max_four_digits);
