@@ -2,7 +2,7 @@
 
 use anyhow::Result;
 use my_lib::{my_geometry::my_point::Point, my_u4::U4};
-use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 
 const UP: u8 = 0b0001;
 const RIGHT: u8 = 0b0010;
@@ -28,10 +28,10 @@ fn mask_to_dir(mask: U4) -> (i64, i64) {
 }
 
 enum ResultTrySetTwoConnections {
-    TwoConnections(U4),
-    MayBeTwoConnections,
-    TooManyConnections,
-    NotEnoughFreeConnections,
+    Two(U4),
+    MayBeTwo,
+    TooManyFixed,
+    NotEnoughFree,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
@@ -49,7 +49,7 @@ impl Snake {
     fn new(pos: Point, cell: U4) -> Self {
         let snake_directions: Vec<_> = [U4::new(UP), U4::new(DOWN), U4::new(RIGHT), U4::new(LEFT)]
             .into_iter()
-            .filter_map(move |dir| (dir & cell == dir).then_some(dir))
+            .filter(|dir| *dir & cell == *dir)
             .collect();
         Snake {
             size: 1,
@@ -101,6 +101,72 @@ impl Snake {
 }
 
 #[derive(Clone)]
+struct SnakeNest {
+    snakes: Vec<Snake>,
+}
+
+impl SnakeNest {
+    fn check_final_snake(&self, max_size: usize) -> bool {
+        self.snakes.len() == 1 && self.snakes[0].size == max_size
+    }
+    fn iter_snake_ends(&self) -> impl Iterator<Item = (Point, U4)> {
+        self.snakes
+            .iter()
+            .flat_map(|s| [(s.head_next, s.head_dir), (s.tail_next, s.tail_dir)].into_iter())
+    }
+    fn check_snake_ends(&mut self, pos: Point, cell: U4, max_size: usize) -> bool {
+        // check snakes. pos may be:
+        // 1.) head_next of one snake -> extend it
+        // 2.) tail_next of one snake -> extend it
+        // 3.) head_next of two snakes -> connect them
+        // 4.) tail_next of two snakes -> connect them
+        // 5.) head_next and tail_next of two different snakes -> connect them
+        // 6.) head_next and tail_next of the same snake
+        //     -> return false if size < max_size (cycle!)
+        // 7.) no connection to any snake -> add new size 1 snake
+        let mut snake_connections: Vec<usize> = Vec::new();
+        for (index, snake) in self.snakes.iter().enumerate() {
+            if snake.head_next == pos {
+                snake_connections.push(index);
+            }
+            if snake.tail_next == pos {
+                snake_connections.push(index);
+            }
+        }
+        match snake_connections.len() {
+            0 => {
+                // new snake
+                self.snakes.push(Snake::new(pos, cell));
+            }
+            1 => {
+                // extend snake
+                self.snakes[snake_connections[0]].extend(pos, cell);
+            }
+            2 => {
+                if snake_connections[0] != snake_connections[1] {
+                    // connect snakes
+                    snake_connections.sort();
+                    let removed_snake = self.snakes.remove(snake_connections[1]);
+                    self.snakes[snake_connections[0]].connect_at(pos, removed_snake);
+                } else {
+                    // circle: max size?
+                    self.snakes[snake_connections[0]].size += 1;
+                    if self.snakes[snake_connections[0]].size < max_size {
+                        // too small snake -> inner circle
+                        return true;
+                    }
+                }
+            }
+            _ => {
+                // too many snakes meeting -> dead end
+                return true;
+            }
+        }
+        false
+    }
+}
+
+#[derive(Clone)]
 struct ChallengeInput {
     main_board: HashMap<Point, U4>,
 }
@@ -144,6 +210,31 @@ impl ChallengeInput {
         }
         self.get_print_time()
     }
+    fn try_set_two_connections(&mut self, pos: Point) -> ResultTrySetTwoConnections {
+        let filter = |_m, c| c != FREE;
+        let connections_from_neighbors = self.get_connections_from_neighbors(&pos, filter);
+        match connections_from_neighbors.count_ones() {
+            nc if nc == 0 || nc == 1 => {
+                let filter = |_m, c| c == FREE;
+                let connections_from_free_neighbors =
+                    self.get_connections_from_neighbors(&pos, filter);
+                match nc + connections_from_free_neighbors.count_ones() {
+                    0 | 1 => ResultTrySetTwoConnections::NotEnoughFree,
+                    2 => {
+                        let new_cell = connections_from_neighbors | connections_from_free_neighbors;
+                        self.main_board.insert(pos, new_cell);
+                        ResultTrySetTwoConnections::Two(new_cell)
+                    }
+                    _ => ResultTrySetTwoConnections::MayBeTwo,
+                }
+            }
+            2 => {
+                self.main_board.insert(pos, connections_from_neighbors);
+                ResultTrySetTwoConnections::Two(connections_from_neighbors)
+            }
+            _ => ResultTrySetTwoConnections::TooManyFixed,
+        }
+    }
     fn get_connections_from_neighbors(&self, pos: &Point, filter: impl Fn(u8, u8) -> bool) -> U4 {
         let mut connections_from_neighbors = U4::new(0);
         for (mask, neighbor) in [U4::new(UP), U4::new(DOWN), U4::new(RIGHT), U4::new(LEFT)]
@@ -155,31 +246,6 @@ impl ChallengeInput {
             connections_from_neighbors |= mask & neighbor.rotate_left(2);
         }
         connections_from_neighbors
-    }
-    fn try_set_two_connections(&mut self, pos: Point) -> ResultTrySetTwoConnections {
-        let filter = |_m, c| c != FREE;
-        let connections_from_neighbors = self.get_connections_from_neighbors(&pos, filter);
-        match connections_from_neighbors.count_ones() {
-            nc if nc == 0 || nc == 1 => {
-                let filter = |_m, c| c == FREE;
-                let connections_from_free_neighbors =
-                    self.get_connections_from_neighbors(&pos, filter);
-                match nc + connections_from_free_neighbors.count_ones() {
-                    0 | 1 => ResultTrySetTwoConnections::NotEnoughFreeConnections,
-                    2 => {
-                        let new_cell = connections_from_neighbors | connections_from_free_neighbors;
-                        self.main_board.insert(pos, new_cell);
-                        ResultTrySetTwoConnections::TwoConnections(new_cell)
-                    }
-                    _ => ResultTrySetTwoConnections::MayBeTwoConnections,
-                }
-            }
-            2 => {
-                self.main_board.insert(pos, connections_from_neighbors);
-                ResultTrySetTwoConnections::TwoConnections(connections_from_neighbors)
-            }
-            _ => ResultTrySetTwoConnections::TooManyConnections,
-        }
     }
     fn get_print_time(&self) -> u64 {
         self.main_board
@@ -200,277 +266,13 @@ impl ChallengeInput {
             })
             .sum()
     }
+
     fn solution_part_2(&mut self) -> u64 {
-        if self.main_board.values().all(|c| c.get() != FREE) {
-            return self.get_print_time();
-        }
-        let (pos, single_connection_from_neighbor) = self
-            .main_board
-            .iter()
-            .find_map(|(pos, cell)| {
-                let filter = |_m, c| c != FREE;
-                let connections_from_neighbor = self.get_connections_from_neighbors(pos, filter);
-                (cell.get() == FREE && connections_from_neighbor.count_ones() == 1)
-                    .then_some((*pos, connections_from_neighbor))
-            })
-            .unwrap();
-        let start_pos = pos.add(mask_to_dir(single_connection_from_neighbor));
-        self.draw_single_loop(pos, single_connection_from_neighbor, start_pos)
-    }
-    fn draw_single_loop(
-        &mut self,
-        pos: Point,
-        single_connection_from_neighbor: U4,
-        start_pos: Point,
-    ) -> u64 {
-        if pos == start_pos {
-            return if self.main_board.values().all(|c| c.get() != FREE) {
-                self.get_print_time()
-            } else {
-                0
-            };
-        }
-        let cell = *self.main_board.get(&pos).unwrap();
-        if cell.get() == FREE {
-            let filter = |m, c| m != single_connection_from_neighbor.get() && c != FREE;
-            let connections_from_neighbors = self.get_connections_from_neighbors(&pos, filter);
-            match connections_from_neighbors.count_ones() {
-                0 => {
-                    // no other connections. Check FREE neighbors
-                    let filter = |_m, c| c == FREE;
-                    let connections_from_free_neighbors =
-                        self.get_connections_from_neighbors(&pos, filter);
-                    let mask = [U4::new(UP), U4::new(DOWN), U4::new(RIGHT), U4::new(LEFT)];
-                    for m in mask
-                        .into_iter()
-                        .filter_map(|m| (m & connections_from_free_neighbors == m).then_some(m))
-                    {
-                        // found free neighbor -> check if it results in solution
-                        self.main_board
-                            .entry(pos)
-                            .and_modify(|c| *c = single_connection_from_neighbor | m);
-                        let next_pos = pos.add(mask_to_dir(m));
-                        let solution = self.draw_single_loop(
-                            next_pos,
-                            m.rotate_left(2), // rotate 2 to invert direction of connection
-                            start_pos,
-                        );
-                        if solution > 0 {
-                            return solution;
-                        }
-                        self.main_board.entry(pos).and_modify(|c| *c = cell);
-                    }
-                }
-                1 => {
-                    // found one other neighbor with connection to pos
-                    self.main_board.entry(pos).and_modify(|c| {
-                        *c = single_connection_from_neighbor | connections_from_neighbors
-                    });
-                    let next_pos = pos.add(mask_to_dir(connections_from_neighbors));
-                    let solution = self.draw_single_loop(
-                        next_pos,
-                        connections_from_neighbors.rotate_left(2), // rotate 2 to invert direction of connection
-                        start_pos,
-                    );
-                    if solution > 0 {
-                        return solution;
-                    }
-                    self.main_board
-                        .entry(pos)
-                        .and_modify(|c| *c = U4::new(FREE));
-                }
-                _ => {
-                    // two or three other open connections to pos.
-                }
-            }
-        } else {
-            // find other outgoing connection
-            let other = cell & !single_connection_from_neighbor;
-            let next_pos = pos.add(mask_to_dir(other));
-            let solution = self.draw_single_loop(
-                next_pos,
-                other.rotate_left(2), // rotate 2 to invert direction of connection
-                start_pos,
-            );
-            if solution > 0 {
-                return solution;
-            }
-        }
-        0
-    }
-    fn solution_part_2_v02(&self) -> u64 {
         let snakes = self.prepare_snakes();
         let max_size = self.main_board.values().filter(|c| c.get() != 0).count();
-        let seen: HashSet<(Point, U4)> = HashSet::new();
-        self.extend_one_snake(snakes, max_size, seen)
+        self.probing(snakes, max_size)
     }
-    fn extend_one_snake(
-        &self,
-        snakes: Vec<Snake>,
-        max_size: usize,
-        mut seen: HashSet<(Point, U4)>,
-    ) -> u64 {
-        if snakes.len() == 1 && snakes[0].size == max_size {
-            return self.get_print_time();
-        }
-        let snake_endings: BTreeSet<_> = snakes
-            .iter()
-            .enumerate()
-            .flat_map(|(i, s)| {
-                [
-                    (i, s.head_next, s.head_dir, s.size),
-                    (i, s.tail_next, s.tail_dir, s.size),
-                ]
-                .into_iter()
-            })
-            .map(|(i, next, to_next_dir, snake_size)| {
-                let filter = |_m, c| c != FREE;
-                let connections_from_neighbors = self.get_connections_from_neighbors(&next, filter);
-                let filter = |_m, c| c == FREE;
-                let connections_from_free_neighbors =
-                    self.get_connections_from_neighbors(&next, filter);
-                (
-                    connections_from_neighbors.count_ones(),
-                    connections_from_free_neighbors.count_ones(),
-                    max_size - snake_size,
-                    connections_from_free_neighbors,
-                    to_next_dir.rotate_left(2),
-                    i,
-                    next,
-                )
-            })
-            .collect();
-
-        for (
-            num_connections_to_cells,
-            num_connections_to_free_cells,
-            _,
-            connections_from_free_neighbors,
-            to_snake_dir,
-            snake_index,
-            pos,
-        ) in snake_endings
-        {
-            if num_connections_to_cells > 2 || num_connections_to_free_cells < 2 {
-                // some snake is at dead end
-                return 0;
-            }
-            if num_connections_to_cells == 2 {
-                println!("two connections. How?");
-            }
-            // try out possible extensions of snake
-            for dir in [U4::new(UP), U4::new(DOWN), U4::new(RIGHT), U4::new(LEFT)]
-                .into_iter()
-                .filter(|d| *d & connections_from_free_neighbors == *d)
-            {
-                let cell = dir | to_snake_dir;
-                if seen.insert((pos, cell)) {
-                    let next_seen = seen.clone();
-                    let mut challenge = self.clone();
-                    challenge.main_board.entry(pos).and_modify(|v| *v = cell);
-                    let mut next_snakes = snakes.clone();
-                    next_snakes[snake_index].extend(pos, cell);
-                    if challenge.propagate_from_extended_snake(&mut next_snakes, pos, max_size) {
-                        // detected error: circle or dead ends
-                        continue;
-                    }
-                    let solution = challenge.extend_one_snake(next_snakes, max_size, next_seen);
-                    if solution > 0 {
-                        return solution;
-                    }
-                }
-            }
-        }
-        0
-    }
-    fn propagate_from_extended_snake(
-        &mut self,
-        snakes: &mut Vec<Snake>,
-        start: Point,
-        max_size: usize,
-    ) -> bool {
-        let mut queue: VecDeque<Point> = self.iter_free_neighbors(start).collect();
-        while let Some(pos) = queue.pop_front() {
-            if self.main_board.get(&pos).unwrap().get() != FREE {
-                continue;
-            }
-            match self.try_set_two_connections(pos) {
-                ResultTrySetTwoConnections::TwoConnections(cell) => {
-                    // check snakes. pos may be:
-                    // 1.) head_next of one snake -> extend it
-                    // 2.) tail_next of one snake -> extend it
-                    // 3.) head_next of two snakes -> connect them
-                    // 4.) tail_next of two snakes -> connect them
-                    // 5.) head_next and tail_next of two different snakes -> connect them
-                    // 6.) head_next and tail_next of the same snake
-                    //     -> return false if size < max_size (cycle!)
-                    // 7.) no connection to any snake -> add new size 1 snake
-                    let mut snake_connections: Vec<usize> = Vec::new();
-                    for (index, snake) in snakes.iter().enumerate() {
-                        if snake.head_next == pos {
-                            snake_connections.push(index);
-                        }
-                        if snake.tail_next == pos {
-                            snake_connections.push(index);
-                        }
-                    }
-                    snake_connections.sort();
-                    match snake_connections.len() {
-                        0 => {
-                            // new snake
-                            snakes.push(Snake::new(pos, cell));
-                        }
-                        1 => {
-                            // extend snake
-                            snakes[snake_connections[0]].extend(pos, cell);
-                        }
-                        2 => {
-                            if snake_connections[0] != snake_connections[1] {
-                                // connect snakes
-                                let removed_snake = snakes.remove(snake_connections[1]);
-                                snakes[snake_connections[0]].connect_at(pos, removed_snake);
-                            } else {
-                                // circle: max size?
-                                snakes[snake_connections[0]].size += 1;
-                                if snakes[snake_connections[0]].size < max_size {
-                                    // too small snake -> inner circle
-                                    return true;
-                                }
-                            }
-                        }
-                        _ => {
-                            unreachable!("we already filter for two connections");
-                        }
-                    }
-                    for next in self.iter_free_neighbors(pos) {
-                        queue.push_back(next);
-                    }
-                }
-                ResultTrySetTwoConnections::MayBeTwoConnections => (),
-                ResultTrySetTwoConnections::TooManyConnections
-                | ResultTrySetTwoConnections::NotEnoughFreeConnections => {
-                    // dead end
-                    return true;
-                }
-            }
-        }
-        false
-    }
-    fn iter_free_neighbors(&self, pos: Point) -> impl Iterator<Item = Point> {
-        [U4::new(UP), U4::new(DOWN), U4::new(RIGHT), U4::new(LEFT)]
-            .into_iter()
-            .map(move |dir| pos.add(mask_to_dir(dir)))
-            .filter(|p| {
-                if let Some(cell) = self.main_board.get(p)
-                    && cell.get() == FREE
-                {
-                    true
-                } else {
-                    false
-                }
-            })
-    }
-    fn prepare_snakes(&self) -> Vec<Snake> {
+    fn prepare_snakes(&self) -> SnakeNest {
         let mut seen: HashSet<Point> = HashSet::new();
         let mut snakes: Vec<Snake> = Vec::new();
         for (pos, cell) in self
@@ -500,8 +302,7 @@ impl ChallengeInput {
                 snakes.push(snake);
             }
         }
-        snakes.sort();
-        snakes
+        SnakeNest { snakes }
     }
     fn follow_path(
         &self,
@@ -524,6 +325,132 @@ impl ChallengeInput {
             return (pos, dir, count);
         }
     }
+    fn probing(&mut self, mut snakes: SnakeNest, max_size: usize) -> u64 {
+        loop {
+            if snakes.check_final_snake(max_size) {
+                return self.get_print_time();
+            }
+            let mut solved_cells: HashMap<Point, U4> = HashMap::new();
+
+            for (next, to_next_dir) in snakes.iter_snake_ends() {
+                let filter = |_m, c| c == FREE;
+                let connections_from_free_neighbors =
+                    self.get_connections_from_neighbors(&next, filter);
+                let mut probe_result: Vec<_> = Vec::new();
+                let to_snake_dir = to_next_dir.rotate_left(2);
+                for dir in [U4::new(UP), U4::new(DOWN), U4::new(RIGHT), U4::new(LEFT)]
+                    .into_iter()
+                    .filter(|d| *d & connections_from_free_neighbors == *d)
+                {
+                    let cell = dir | to_snake_dir;
+                    assert_eq!(cell.count_ones(), 2);
+                    let mut probe_challenge = self.clone();
+                    probe_challenge
+                        .main_board
+                        .entry(next)
+                        .and_modify(|v| *v = cell);
+                    let mut probe_snakes = snakes.clone();
+                    assert!(!probe_snakes.check_snake_ends(next, cell, max_size));
+                    if let Some(visited) = probe_challenge.propagate_from_extended_snake(
+                        &mut probe_snakes,
+                        next,
+                        max_size,
+                    ) {
+                        if probe_snakes.check_final_snake(max_size) {
+                            return probe_challenge.get_print_time();
+                        }
+                        probe_result.push(visited);
+                    }
+                }
+                // if invalid, propagate_from_extended_snake returns True
+                if probe_result.is_empty() {
+                    // no valid option at all --> no solution in current state possible
+                    return 0;
+                }
+                let mut valid_cells: HashSet<_> = HashSet::new();
+                for (i, visited) in probe_result.into_iter().enumerate() {
+                    if i == 0 {
+                        valid_cells = visited;
+                    } else {
+                        valid_cells = valid_cells.intersection(&visited).copied().collect();
+                    }
+                }
+                for (pos, cell) in valid_cells {
+                    if let Some(already_set) = solved_cells.insert(pos, cell) {
+                        assert_eq!(already_set, cell);
+                    }
+                }
+            }
+
+            if !solved_cells.is_empty() {
+                for (pos, cell) in solved_cells {
+                    let pos_cell = *self.main_board.get(&pos).unwrap();
+                    if pos_cell == cell {
+                        continue;
+                    }
+                    self.main_board.entry(pos).and_modify(|v| *v = cell);
+                    assert!(!snakes.check_snake_ends(pos, cell, max_size));
+                    assert!(
+                        self.propagate_from_extended_snake(&mut snakes, pos, max_size)
+                            .is_some()
+                    );
+                }
+                continue;
+            }
+
+            // if we return 0 here, we did not find a solution!
+            return 0;
+        }
+    }
+    fn propagate_from_extended_snake(
+        &mut self,
+        snakes: &mut SnakeNest,
+        start: Point,
+        max_size: usize,
+    ) -> Option<HashSet<(Point, U4)>> {
+        let mut queue: VecDeque<Point> = self.iter_free_neighbors(start).collect();
+        let mut visited: HashSet<(Point, U4)> = HashSet::new();
+        visited.insert((start, *self.main_board.get(&start).unwrap()));
+        while let Some(pos) = queue.pop_front() {
+            if self.main_board.get(&pos).unwrap().get() != FREE {
+                continue;
+            }
+            match self.try_set_two_connections(pos) {
+                ResultTrySetTwoConnections::Two(cell) => {
+                    assert_eq!(cell.count_ones(), 2);
+                    if snakes.check_snake_ends(pos, cell, max_size) {
+                        // some error
+                        return None;
+                    }
+                    visited.insert((pos, cell));
+                    for next in self.iter_free_neighbors(pos) {
+                        queue.push_back(next);
+                    }
+                }
+                ResultTrySetTwoConnections::MayBeTwo => (),
+                ResultTrySetTwoConnections::TooManyFixed
+                | ResultTrySetTwoConnections::NotEnoughFree => {
+                    // dead end
+                    return None;
+                }
+            }
+        }
+        Some(visited)
+    }
+    fn iter_free_neighbors(&self, pos: Point) -> impl Iterator<Item = Point> {
+        [U4::new(UP), U4::new(DOWN), U4::new(RIGHT), U4::new(LEFT)]
+            .into_iter()
+            .map(move |dir| pos.add(mask_to_dir(dir)))
+            .filter(|p| {
+                if let Some(cell) = self.main_board.get(p)
+                    && cell.get() == FREE
+                {
+                    true
+                } else {
+                    false
+                }
+            })
+    }
 }
 
 pub fn solution() -> Result<()> {
@@ -534,9 +461,9 @@ pub fn solution() -> Result<()> {
     println!("result day_09 part 1: {result_part1}");
     assert_eq!(result_part1, 8_020_142_987);
 
-    let result_part2 = challenge.solution_part_2_v02();
+    let result_part2 = challenge.solution_part_2();
     println!("result day_09 part 2: {result_part2}");
-    //assert_eq!(result_part2, YYY);
+    assert_eq!(result_part2, 8_785_514_260);
 
     Ok(())
 }
@@ -640,7 +567,7 @@ mod tests {
         println!("result day_09 part 1: {result_part1}");
         assert_eq!(result_part1, 1_853_455);
 
-        let result_part2 = example.solution_part_2_v02();
+        let result_part2 = example.solution_part_2();
         println!("{example}");
 
         println!("result day_09 part 2: {result_part2}");
