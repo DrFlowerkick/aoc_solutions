@@ -1,5 +1,7 @@
 //!day_11.rs
 
+use std::collections::VecDeque;
+
 //use std::collections::HashSet;
 use anyhow::Result;
 
@@ -14,18 +16,6 @@ impl Action {
         match self {
             Action::Add(val) => acc.saturating_add(*val),
             Action::Sub(val) => val.saturating_sub(acc),
-        }
-    }
-    fn get_val(&self) -> i128 {
-        match self {
-            Action::Add(val) => *val,
-            Action::Sub(val) => *val,
-        }
-    }
-    fn reverse_apply(&self, acc: i128) -> i128 {
-        match self {
-            Action::Add(val) => acc - *val,
-            Action::Sub(val) => *val - acc,
         }
     }
 }
@@ -44,9 +34,6 @@ impl Condition {
             Condition::Less(max) => acc < *max,
             Condition::None => true,
         }
-    }
-    fn is_compare(&self) -> bool {
-        !matches!(self, Condition::None)
     }
     fn split_range(&self, min: &mut i128, max: &mut i128) -> (bool, Option<(i128, i128)>) {
         match self {
@@ -130,46 +117,22 @@ impl ChallengeInput {
         acc
     }
     fn solution_part_2(&self) -> usize {
-        self.reverse_instructions(self.instructions.len() - 1, 2026) //, &mut seen)
-    }
-    fn reverse_instructions(&self, index: usize, acc: i128) -> usize {
-        let (action, condition) = self.instructions[index];
-        let new_acc = action.reverse_apply(acc);
-        if index == 0 {
-            let mut out = 0;
-            if condition.is_compare() {
-                if condition.check(new_acc) {
-                    out += 1;
-                }
-                if !condition.check(acc) {
-                    out += 1;
-                }
-            } else {
-                out += 1;
-            }
-            return out;
-        }
-        if condition.is_compare() {
-            let mut out = 0;
-            if condition.check(new_acc) {
-                out += self.reverse_instructions(index - 1, new_acc);
-            }
-            if !condition.check(acc) {
-                out += self.reverse_instructions(index - 1, acc);
-            }
-            out
-        } else {
-            self.reverse_instructions(index - 1, new_acc)
-        }
-    }
-    fn solution_part_2_v02(&self) -> usize {
-        let mut ranges = vec![(i128::MIN, i128::MAX)];
+        // instead of single number apply instructions to ranges. Since instructions
+        // result in overlapping ranges, we merge below resulting ranges. We
+        // add counts of overlapping ranges, since every resulting range may contain
+        // inputs, which result in ID 2026.
+        // initial range is full value range and count 1
+        let mut ranges = vec![((i128::MIN, i128::MAX), 1)];
         for (action, condition) in self.instructions.iter() {
+            // conditions may apply only to part of range. We split of ranges,
+            // which do not comply to condition, collect them and add them to ranges.
             let mut splitted_ranges = Vec::new();
-            for (min, max) in ranges.iter_mut() {
+            for ((min, max), count) in ranges.iter_mut() {
+                // split range may modify min and max, if only part of range complies
+                // to condition.
                 let (apply, split) = condition.split_range(min, max);
                 if let Some(split) = split {
-                    splitted_ranges.push(split);
+                    splitted_ranges.push((split, *count));
                 }
                 if apply {
                     let min_result = action.apply(*min);
@@ -179,12 +142,64 @@ impl ChallengeInput {
                 }
             }
             ranges.extend(splitted_ranges);
-            dbg!(&ranges);
+
+            // merge ranges and add counts of overlapping ranges
+            let mut merged = Vec::new();
+            for ((min, max), count) in ranges.iter() {
+                let mut check_ranges = VecDeque::new();
+                check_ranges.push_back(((*min, *max), *count));
+                'outer: while let Some(((mut c_min, mut c_max), c_count)) = check_ranges.pop_front()
+                {
+                    for index in 0..merged.len() {
+                        let ((m_min, m_max), m_count) = merged.get_mut(index).unwrap();
+                        // no overlap, try next merged range
+                        if c_max < *m_min || c_min > *m_max {
+                            continue;
+                        }
+                        // split off range from check range above merged range and
+                        // push it to check_ranges to check it against other merged ranges
+                        if c_min <= *m_max && c_max > *m_max {
+                            check_ranges.push_back(((*m_max + 1, c_max), c_count));
+                            c_max = *m_max;
+                        }
+                        // split off range from check range below merged range and
+                        // push it to check_ranges to check it against other merged ranges
+                        if c_max >= *m_min && c_min < *m_min {
+                            check_ranges.push_back(((c_min, *m_min - 1), c_count));
+                            c_min = *m_min;
+                        }
+                        let mut front = None;
+                        let mut back = None;
+                        // split off not overlapping range from merged range below check range and
+                        // push it to back to merged ranges (see below)
+                        if c_min > *m_min {
+                            front = Some(((*m_min, c_min - 1), *m_count));
+                            *m_min = c_min;
+                        }
+                        // split off not overlapping range from merged range above check range and
+                        // push it to back to merged ranges (see below)
+                        if c_max < *m_max {
+                            back = Some(((c_max + 1, *m_max), *m_count));
+                            *m_max = c_max;
+                        }
+                        // add counts to completely overlapping range
+                        *m_count += c_count;
+                        // push not overlapping parts from merge range back to merged
+                        merged.extend(front);
+                        merged.extend(back);
+                        // everything is merged, move on to next check range
+                        continue 'outer;
+                    }
+                    // no overlap of check range -> push it to merged
+                    merged.push(((c_min, c_max), c_count));
+                }
+            }
+            ranges = merged;
         }
         ranges
             .iter()
-            .filter(|(min, max)| *min <= 2026 && 2026 <= *max)
-            .count()
+            .find_map(|((min, max), count)| (*min <= 2026 && 2026 <= *max).then_some(*count))
+            .unwrap()
     }
 }
 
@@ -196,9 +211,9 @@ pub fn solution() -> Result<()> {
     println!("result day_11 part 1: {result_part1}");
     assert_eq!(result_part1, 27_248_337);
 
-    let result_part2 = challenge.solution_part_2_v02();
+    let result_part2 = challenge.solution_part_2();
     println!("result day_11 part 2: {result_part2}");
-    //assert_eq!(result_part2, YYY);
+    assert_eq!(result_part2, 207_873_533_846_238);
 
     Ok(())
 }
@@ -218,10 +233,6 @@ mod tests {
         assert_eq!(result_part1, 3_545);
 
         let result_part2 = example.solution_part_2();
-        println!("result day_11 part 2: {result_part2}");
-        assert_eq!(result_part2, 40);
-
-        let result_part2 = example.solution_part_2_v02();
         println!("result day_11 part 2: {result_part2}");
         assert_eq!(result_part2, 40);
 
